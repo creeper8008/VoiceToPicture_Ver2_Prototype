@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>AI Voice Painter - Exhibition Pro</title>
+<style>
+:root{
+    --accent:#00f2fe;
+    --bg:#000;
+    --danger:#ff4b2b;
+    --warning:#ffd700;
+    --text-dim:#444;
+}
+body{
+    margin:0;
+    height:100vh;
+    overflow:hidden;
+    background:var(--bg);
+    color:#fff;
+    font-family:'Inter',-apple-system,sans-serif;
+}
+.container{display:flex;height:100vh;width:100vw;}
+.image-container{
+    flex:7.5;
+    background:#050505;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    position:relative;
+}
+#result-img{
+    width:100%;
+    height:100%;
+    object-fit:cover;
+    display:none;
+}
+#result-img.active{
+    display:block;
+    animation:fadeIn .8s ease-in-out;
+}
+#loader{
+    display:none;
+    position:absolute;
+    z-index:10;
+    padding:20px 40px;
+    border-radius:50px;
+    background:rgba(0,0,0,.8);
+    border:1px solid var(--accent);
+    color:var(--accent);
+    font-weight:bold;
+}
+.ui-container{
+    flex:2.5;
+    background:#111;
+    display:flex;
+    flex-direction:column;
+    padding:30px;
+    border-left:1px solid #222;
+}
+#transcript{
+    flex-grow:1;
+    font-size:2.2rem;
+    font-weight:800;
+    line-height:1.2;
+    color:var(--text-dim);
+    word-break:break-word;
+    overflow-y:auto;
+    transition:.2s;
+}
+#transcript.active{color:var(--accent);}
+#transcript.warning{color:var(--warning);font-size:1.6rem;}
+.control-panel{
+    padding-top:20px;
+    border-top:1px solid #222;
+}
+.toggle-btn{
+    width:100%;
+    padding:30px 20px;
+    border-radius:15px;
+    border:2px solid #333;
+    background:#222;
+    color:#666;
+    font-size:1.4rem;
+    font-weight:bold;
+    cursor:pointer;
+    transition:.3s;
+}
+.toggle-btn.on{
+    background:var(--danger);
+    border-color:var(--danger);
+    color:#fff;
+    box-shadow:0 0 30px rgba(255,75,43,.4);
+    animation:pulse 2s infinite;
+}
+#status-msg{
+    margin-top:15px;
+    font-size:.75rem;
+    color:#333;
+    font-family:monospace;
+    text-align:center;
+}
+#config-trigger{
+    position:fixed;
+    bottom:10px;
+    left:10px;
+    opacity:.1;
+    cursor:pointer;
+    z-index:100;
+    font-size:20px;
+}
+@keyframes fadeIn{from{opacity:0;transform:scale(1.01)}to{opacity:1;transform:scale(1)}}
+@keyframes pulse{0%{opacity:1}50%{opacity:.8}100%{opacity:1}}
+</style>
+</head>
+<body>
+
+<div class="container">
+    <div class="image-container">
+        <div id="loader">🎨 Generating...</div>
+        <img id="result-img">
+    </div>
+
+    <div class="ui-container">
+        <div style="font-size:.7rem;color:#555;margin-bottom:10px;letter-spacing:2px;">
+            LIVE TRANSCRIPT
+        </div>
+        <div id="transcript">Ready to Start</div>
+        <div class="control-panel">
+            <button id="toggle-btn" class="toggle-btn">AUTO GENERATION: OFF</button>
+            <div id="status-msg">FLUX.1-SCHNELL | 1344 x 768 | 16:9</div>
+        </div>
+    </div>
+</div>
+
+<div id="config-trigger">⚙️</div>
+
+<script>
+const toggleBtn=document.getElementById('toggle-btn');
+const transcriptDiv=document.getElementById('transcript');
+const resultImg=document.getElementById('result-img');
+const loader=document.getElementById('loader');
+
+let isAutoMode=false;
+
+/* ===== 音声認識 ===== */
+const recognition=new(window.SpeechRecognition||window.webkitSpeechRecognition)();
+recognition.lang='en-US';
+recognition.continuous=true;
+recognition.interimResults=true;
+
+/* final安定化用バッファ */
+let finalBuffer='';
+let finalTimer=null;
+const FINAL_MERGE_DELAY=700; // ms
+
+window.onload=()=>{
+    const key=localStorage.getItem('event_api_key');
+    if(!key||key.length<10){
+        transcriptDiv.textContent="ℹ️ Setup Required\nPress [Shift + K]";
+        transcriptDiv.classList.add('warning');
+    }
+};
+
+window.addEventListener('keydown',e=>{
+    if(e.shiftKey&&e.key.toLowerCase()==='k')openConfig();
+    if(e.key==='Enter')toggleBtn.click();
+});
+
+function openConfig(){
+    const current=localStorage.getItem('event_api_key')||"";
+    const key=prompt("Together AI API Key:",current);
+    if(key!==null){
+        localStorage.setItem('event_api_key',key);
+        location.reload();
+    }
+}
+document.getElementById('config-trigger').onclick=openConfig;
+
+toggleBtn.onclick=()=>{
+    const key=localStorage.getItem('event_api_key');
+    if(!key||key.length<10){openConfig();return;}
+
+    if(!isAutoMode){
+        isAutoMode=true;
+        toggleBtn.textContent="AUTO GENERATION: ON";
+        toggleBtn.classList.add('on');
+        setStatus("Listening...");
+        try{recognition.start();}catch{}
+    }else{
+        isAutoMode=false;
+        toggleBtn.textContent="AUTO GENERATION: OFF";
+        toggleBtn.classList.remove('on');
+        transcriptDiv.textContent="System Paused";
+        transcriptDiv.classList.remove('active','warning');
+        recognition.stop();
+    }
+};
+
+function setStatus(text){
+    transcriptDiv.textContent=text;
+    transcriptDiv.classList.remove('warning');
+    transcriptDiv.classList.add('active');
+}
+
+recognition.onresult=e=>{
+    let interim='';
+    let finalChunk='';
+
+    for(let i=e.resultIndex;i<e.results.length;i++){
+        const res=e.results[i];
+        if(res.isFinal) finalChunk+=res[0].transcript;
+        else interim+=res[0].transcript;
+    }
+
+    if(interim){
+        transcriptDiv.textContent=interim;
+        transcriptDiv.classList.add('active');
+    }
+
+    if(finalChunk.trim()){
+        finalBuffer+=' '+finalChunk.trim();
+        clearTimeout(finalTimer);
+        finalTimer=setTimeout(()=>{
+            const prompt=finalBuffer.trim();
+            finalBuffer='';
+            if(isValidPrompt(prompt)){
+                setStatus(prompt);
+                generateImage(prompt);
+            }
+        },FINAL_MERGE_DELAY);
+    }
+};
+
+function isValidPrompt(text){
+    const words=text.split(/\s+/).length;
+    return words>=2 && text.length>=5;
+}
+
+/* ===== 画像生成 ===== */
+async function generateImage(prompt){
+    if(!isAutoMode)return;
+    loader.style.display='block';
+    try{
+        const res=await fetch("https://api.together.xyz/v1/images/generations",{
+            method:"POST",
+            headers:{
+                "Authorization":`Bearer ${localStorage.getItem('event_api_key')}`,
+                "Content-Type":"application/json"
+            },
+            body:JSON.stringify({
+                model:"black-forest-labs/FLUX.1-schnell",
+                prompt,
+                width:1344,
+                height:768,
+                steps:8,
+                n:1
+            })
+        });
+        const data=await res.json();
+        if(data.data&&data.data[0]){
+            resultImg.src=data.data[0].url;
+            resultImg.classList.add('active');
+        }else throw new Error();
+    }catch{
+        transcriptDiv.textContent="Oops! Try again.";
+        transcriptDiv.classList.add('warning');
+        transcriptDiv.classList.remove('active');
+    }finally{
+        loader.style.display='none';
+    }
+}
+
+recognition.onend=()=>{
+    if(isAutoMode)try{recognition.start();}catch{}
+};
+</script>
+</body>
+</html>
