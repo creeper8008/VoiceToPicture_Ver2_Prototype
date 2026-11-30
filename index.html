@@ -55,19 +55,35 @@ body {
 }
 
 #transcript { 
-    font-size: 2rem; 
-    font-weight: 800; 
-    line-height: 1.2; 
-    color: var(--text-dim); 
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
     margin-bottom: 20px; 
     flex-grow: 1; 
     overflow-y: auto; 
-    word-break: break-word; 
-    transition: all 0.2s ease;
+    overflow-wrap: anywhere;
 }
 
-#transcript.active { color: var(--accent); }
-#transcript.warning { color: var(--warning); font-size: 1.6rem; }
+.transcript-label {
+    margin-bottom: 6px;
+    color: #777;
+    font-size: 0.65rem;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+}
+
+.transcript-text {
+    color: var(--text-dim);
+    font-size: 1.4rem;
+    font-weight: 800;
+    line-height: 1.3;
+    white-space: pre-wrap;
+    transition: color 0.2s ease;
+}
+
+#transcript.active .transcript-text { color: var(--accent); }
+#transcript-message { color: #aaa; font-size: 0.85rem; line-height: 1.4; }
+#transcript.warning #transcript-message { color: var(--warning); }
 
 .control-panel { padding-top: 20px; border-top: 1px solid #222; }
 
@@ -141,7 +157,17 @@ body {
             LIVE TRANSCRIPT
         </div>
 
-        <div id="transcript">Ready to Start</div>
+        <div id="transcript" aria-live="polite">
+            <div class="transcript-entry">
+                <div id="source-label" class="transcript-label">LIVE SPEECH</div>
+                <div id="source-transcript" class="transcript-text">Ready to Start</div>
+            </div>
+            <div id="translation-entry" class="transcript-entry" hidden>
+                <div class="transcript-label">ENGLISH TRANSLATION</div>
+                <div id="translated-transcript" class="transcript-text"></div>
+            </div>
+            <div id="transcript-message" role="status"></div>
+        </div>
 
         <div class="control-panel">
             <button id="toggle-btn" class="toggle-btn">
@@ -165,6 +191,11 @@ body {
 const toggleBtn = document.getElementById('toggle-btn');
 const langBtn = document.getElementById('lang-btn');
 const transcriptDiv = document.getElementById('transcript');
+const sourceLabelDiv = document.getElementById('source-label');
+const sourceTranscriptDiv = document.getElementById('source-transcript');
+const translationEntry = document.getElementById('translation-entry');
+const translatedTranscriptDiv = document.getElementById('translated-transcript');
+const transcriptMessageDiv = document.getElementById('transcript-message');
 const resultImg = document.getElementById('result-img');
 const loader = document.getElementById('loader');
 
@@ -180,7 +211,7 @@ recognition.interimResults = true;
 window.onload = () => {
     const key = localStorage.getItem('event_api_key');
     if (!key || key.length < 10) {
-        transcriptDiv.textContent =
+        transcriptMessageDiv.textContent =
             "ℹ️ Setup Required\nPress [Shift + K] to configure API Key.";
         transcriptDiv.classList.add('warning');
     }
@@ -216,7 +247,7 @@ toggleBtn.onclick = () => {
         isAutoMode = false;
         toggleBtn.textContent = "AUTO GENERATION: OFF";
         toggleBtn.classList.remove('on');
-        transcriptDiv.textContent = "System Paused";
+        resetStatus("System Paused");
         transcriptDiv.classList.remove('active','warning');
         recognition.stop();
     }
@@ -241,7 +272,11 @@ langBtn.onclick = () => {
 };
 
 function resetStatus(text) {
-    transcriptDiv.textContent = text;
+    sourceLabelDiv.textContent = languageMode === "JP" ? "JAPANESE" : "SPOKEN ENGLISH";
+    sourceTranscriptDiv.textContent = text;
+    translationEntry.hidden = true;
+    translatedTranscriptDiv.textContent = "";
+    transcriptMessageDiv.textContent = "";
     transcriptDiv.classList.remove('warning');
     transcriptDiv.classList.add('active');
 }
@@ -264,15 +299,16 @@ recognition.onresult = async (event) => {
             let promptText = finalTranscript;
 
             if (languageMode === "JP") {
-                transcriptDiv.textContent = "Translating...";
+                translationEntry.hidden = false;
+                translatedTranscriptDiv.textContent = "Translating...";
                 promptText = await translateToEnglish(finalTranscript);
-                resetStatus(promptText);
+                translatedTranscriptDiv.textContent = promptText;
             }
 
             await generateImage(promptText);
         } catch (e) {
             console.error("Request failed:", e);
-            transcriptDiv.textContent = e instanceof Error
+            transcriptMessageDiv.textContent = e instanceof Error
                 ? `Request failed: ${e.message}`
                 : "Request failed. Check the console for details.";
             transcriptDiv.classList.add('warning');
@@ -295,7 +331,7 @@ async function translateToEnglish(japaneseText) {
             messages: [
                 {
                     role: "system",
-                    content: "Convert the Japanese input into one concise English image prompt. Preserve only the spoken subject and intent. If it is just a noun, name that object with one simple visual detail. Output only one sentence, no introduction, labels, explanations, alternatives, or markdown. Keep it under 12 words."
+                    content: "Translate the Japanese speech into English for an image prompt. Translate only what was spoken; do not add objects or details such as appearance, condition, setting, or actions. For a single noun or short phrase, output only its direct English translation. Output one concise line only, with no introduction, label, explanation, alternatives, or markdown."
                 },
                 {
                     role: "user",
@@ -303,7 +339,7 @@ async function translateToEnglish(japaneseText) {
                 }
             ],
             temperature: 0.1,
-            max_tokens: 48,
+            max_tokens: 32,
             stream: true
         })
     });
@@ -337,7 +373,7 @@ async function translateToEnglish(japaneseText) {
             const content = data.choices?.[0]?.delta?.content;
             if (typeof content === "string") {
                 translatedText += content;
-                transcriptDiv.textContent = translatedText;
+                translatedTranscriptDiv.textContent = translatedText;
             }
         }
     };
@@ -405,7 +441,7 @@ async function generateImage(promptText) {
             throw new Error();
         }
     } catch (e) {
-        transcriptDiv.textContent = "Image generation failed.";
+        transcriptMessageDiv.textContent = "Image generation failed.";
         transcriptDiv.classList.add('warning');
         transcriptDiv.classList.remove('active');
     } finally {
