@@ -291,18 +291,19 @@ async function translateToEnglish(japaneseText) {
             "Content-Type": "application/json"
         },
         body: JSON.stringify({
-            model: "Qwen/Qwen3.5-9B",
+            model: "Qwen/Qwen3.8-Flash",
             messages: [
                 {
                     role: "system",
-                    content: "Translate Japanese into vivid English prompts suitable for AI image generation."
+                    content: "Convert the Japanese input into one concise English image prompt. Preserve only the spoken subject and intent. If it is just a noun, name that object with one simple visual detail. Output only one sentence, no introduction, labels, explanations, alternatives, or markdown. Keep it under 12 words."
                 },
                 {
                     role: "user",
                     content: japaneseText
                 }
             ],
-            temperature: 0.3
+            temperature: 0.1,
+            max_tokens: 48
         })
     });
 
