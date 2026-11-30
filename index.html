@@ -271,7 +271,10 @@ recognition.onresult = async (event) => {
 
             await generateImage(promptText);
         } catch (e) {
-            transcriptDiv.textContent = "Oops! Try again.";
+            console.error("Request failed:", e);
+            transcriptDiv.textContent = e instanceof Error
+                ? `Request failed: ${e.message}`
+                : "Request failed. Check the console for details.";
             transcriptDiv.classList.add('warning');
             transcriptDiv.classList.remove('active');
         }
@@ -288,7 +291,7 @@ async function translateToEnglish(japaneseText) {
             "Content-Type": "application/json"
         },
         body: JSON.stringify({
-            model: "meta-llama/Llama-3-8b-chat-hf",
+            model: "Qwen/Qwen3.5-9B",
             messages: [
                 {
                     role: "system",
@@ -304,7 +307,16 @@ async function translateToEnglish(japaneseText) {
     });
 
     const data = await response.json();
-    return data.choices[0].message.content.trim();
+    if (!response.ok) {
+        throw new Error(data.error?.message || `Translation API returned HTTP ${response.status}.`);
+    }
+
+    const translatedText = data.choices?.[0]?.message?.content;
+    if (typeof translatedText !== "string" || !translatedText.trim()) {
+        throw new Error("Translation API returned an empty or invalid response.");
+    }
+
+    return translatedText.trim();
 }
 
 async function generateImage(promptText) {
