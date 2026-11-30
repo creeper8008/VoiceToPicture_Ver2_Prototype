@@ -303,17 +303,69 @@ async function translateToEnglish(japaneseText) {
                 }
             ],
             temperature: 0.1,
-            max_tokens: 48
+            max_tokens: 48,
+            stream: true
         })
     });
 
-    const data = await response.json();
     if (!response.ok) {
+        const data = await response.json();
         throw new Error(data.error?.message || `Translation API returned HTTP ${response.status}.`);
     }
 
-    const translatedText = data.choices?.[0]?.message?.content;
-    if (typeof translatedText !== "string" || !translatedText.trim()) {
+    if (!response.body) {
+        throw new Error("Translation API did not return a readable response stream.");
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let translatedText = "";
+
+    const readEvent = (eventText) => {
+        for (const line of eventText.split(/\r?\n/)) {
+            if (!line.startsWith("data:")) continue;
+
+            const payload = line.slice(5).trim();
+            if (!payload || payload === "[DONE]") continue;
+
+            const data = JSON.parse(payload);
+            if (data.error) {
+                throw new Error(data.error.message || "Translation stream returned an error.");
+            }
+
+            const content = data.choices?.[0]?.delta?.content;
+            if (typeof content === "string") {
+                translatedText += content;
+                transcriptDiv.textContent = translatedText;
+            }
+        }
+    };
+
+    try {
+        let done = false;
+        while (!done) {
+            const chunk = await reader.read();
+            done = chunk.done;
+            buffer += chunk.value
+                ? decoder.decode(chunk.value, { stream: !done })
+                : decoder.decode();
+
+            const events = buffer.split(/\r?\n\r?\n/);
+            buffer = events.pop() || "";
+            for (const eventText of events) {
+                readEvent(eventText);
+            }
+        }
+
+        if (buffer.trim()) {
+            readEvent(buffer);
+        }
+    } finally {
+        reader.releaseLock();
+    }
+
+    if (!translatedText.trim()) {
         throw new Error("Translation API returned an empty or invalid response.");
     }
 
